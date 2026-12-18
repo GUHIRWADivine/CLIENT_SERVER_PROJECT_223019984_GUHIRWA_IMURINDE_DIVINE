@@ -1,0 +1,2 @@
+-- The recommended demo data loader is `python manage.py seed_demo`.
+-- Core schema is managed by Django migrations to keep constraints and models in sync.
