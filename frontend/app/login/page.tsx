@@ -24,8 +24,9 @@ export default function Login() {
         ? await supabase.auth.signUp({ email, password, options: { data: { role } } })
         : await supabase.auth.signInWithPassword({ email, password });
       if (result.error) throw result.error;
-      if (!result.data.session) { setMessage("Check your email to confirm your account, then sign in."); return; }
-      const savedRole = result.data.user.user_metadata?.role;
+      const session = result.data.session;
+      if (!session) { setMessage("Check your email to confirm your account, then sign in."); return; }
+      const savedRole = session.user.user_metadata?.role;
       const roleToSync = mode === "signup" || roleSelected ? role : isRole(savedRole) ? savedRole : undefined;
       await api("/auth/sync/", { method: "POST", body: JSON.stringify(roleToSync ? { role: roleToSync } : {}) });
       router.push("/dashboard"); router.refresh();
