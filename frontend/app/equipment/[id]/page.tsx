@@ -8,11 +8,12 @@ import { addDays, format, parseISO, startOfMonth, endOfMonth, eachDayOfInterval,
 type Availability={equipment:number;booked_ranges:{start_date:string;end_date:string}[]};
 export default function EquipmentDetail(){
  const params=useParams<{id:string}>(); const [item,setItem]=useState<Equipment|null>(null);
+ const validEquipmentId=/^\d+$/.test(params.id);
  const [ranges,setRanges]=useState<Availability["booked_ranges"]>([]);
  const [month,setMonth]=useState(startOfMonth(new Date())); const [start,setStart]=useState(""); const [end,setEnd]=useState("");
  const [loading,setLoading]=useState(true); const [error,setError]=useState(""); const [message,setMessage]=useState(""); const [busy,setBusy]=useState(false);
- useEffect(()=>{api<Equipment>(`/equipment/${params.id}/`).then(setItem).catch(e=>setError(e.message)).finally(()=>setLoading(false));},[params.id]);
- useEffect(()=>{const from=format(startOfMonth(month),"yyyy-MM-dd"),to=format(endOfMonth(month),"yyyy-MM-dd");api<Availability>(`/equipment/${params.id}/availability/?start=${from}&end=${to}`).then(d=>setRanges(d.booked_ranges)).catch(()=>setRanges([]));},[params.id,month]);
+ useEffect(()=>{if(!validEquipmentId){setError("Invalid equipment ID. Open a valid equipment listing.");setLoading(false);return;}api<Equipment>(`/equipment/${params.id}/`).then(setItem).catch(e=>setError(e.message)).finally(()=>setLoading(false));},[params.id,validEquipmentId]);
+ useEffect(()=>{if(!validEquipmentId)return;const from=format(startOfMonth(month),"yyyy-MM-dd"),to=format(endOfMonth(month),"yyyy-MM-dd");api<Availability>(`/equipment/${params.id}/availability/?start=${from}&end=${to}`).then(d=>setRanges(d.booked_ranges)).catch(()=>setRanges([]));},[params.id,month,validEquipmentId]);
  const days=useMemo(()=>eachDayOfInterval({start:startOfMonth(month),end:endOfMonth(month)}),[month]);
  function booked(day:Date){const key=format(day,"yyyy-MM-dd");return ranges.some(r=>key>=r.start_date&&key<=r.end_date);}
  async function book(){setBusy(true);setMessage("");try{await api("/rentals/",{method:"POST",body:JSON.stringify({equipment:Number(params.id),start_date:start,end_date:end})});setMessage("Booking request created successfully.");const d=await api<Availability>(`/equipment/${params.id}/availability/?start=${format(startOfMonth(month),"yyyy-MM-dd")}&end=${format(endOfMonth(month),"yyyy-MM-dd")}`);setRanges(d.booked_ranges);}catch(e){setMessage(e instanceof Error?e.message:"Booking failed.");}finally{setBusy(false);}}

@@ -4,21 +4,30 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { api } from "@/lib/api";
 
+type Role = "owner" | "renter";
+
+function isRole(value: unknown): value is Role {
+  return value === "owner" || value === "renter";
+}
+
 export default function Login() {
   const [mode, setMode] = useState<"login"|"signup">("login");
   const [email, setEmail] = useState(""); const [password, setPassword] = useState("");
-  const [role, setRole] = useState<"owner"|"renter">("renter");
+  const [role, setRole] = useState<Role>("renter");
+  const [roleSelected, setRoleSelected] = useState(false);
   const [message, setMessage] = useState(""); const [busy, setBusy] = useState(false);
   const router = useRouter();
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setMessage("");
     try {
       const result = mode === "signup"
-        ? await supabase.auth.signUp({ email, password })
+        ? await supabase.auth.signUp({ email, password, options: { data: { role } } })
         : await supabase.auth.signInWithPassword({ email, password });
       if (result.error) throw result.error;
       if (!result.data.session) { setMessage("Check your email to confirm your account, then sign in."); return; }
-      await api("/auth/sync/", { method: "POST", body: JSON.stringify({ role }) });
+      const savedRole = result.data.user.user_metadata?.role;
+      const roleToSync = mode === "signup" || roleSelected ? role : isRole(savedRole) ? savedRole : undefined;
+      await api("/auth/sync/", { method: "POST", body: JSON.stringify(roleToSync ? { role: roleToSync } : {}) });
       router.push("/dashboard"); router.refresh();
     } catch (err) { setMessage(err instanceof Error ? err.message : "Authentication failed."); }
     finally { setBusy(false); }
@@ -29,7 +38,7 @@ export default function Login() {
     <form onSubmit={submit} className="mt-6 space-y-4">
       <label className="block text-sm font-medium">Email<input className="field mt-1" type="email" required value={email} onChange={e=>setEmail(e.target.value)} /></label>
       <label className="block text-sm font-medium">Password<input className="field mt-1" type="password" minLength={8} required value={password} onChange={e=>setPassword(e.target.value)} /></label>
-      {mode === "signup" && <label className="block text-sm font-medium">Account role<select className="field mt-1" value={role} onChange={e=>setRole(e.target.value as "owner"|"renter")}><option value="renter">Renter</option><option value="owner">Equipment owner</option></select></label>}
+      <label className="block text-sm font-medium">Account role<select className="field mt-1" value={role} onChange={e=>{setRole(e.target.value as Role);setRoleSelected(true);}}><option value="renter">Renter</option><option value="owner">Equipment owner</option></select></label>
       {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
       <button disabled={busy} className="btn w-full">{busy ? "Please wait…" : mode === "login" ? "Log in" : "Sign up"}</button>
     </form>

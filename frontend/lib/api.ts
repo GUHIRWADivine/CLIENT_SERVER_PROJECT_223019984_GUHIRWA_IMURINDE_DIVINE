@@ -15,7 +15,8 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = body.detail || body.end_date?.[0] || body.non_field_errors?.[0] || `Request failed (${response.status})`;
+    const validationMessage = Object.values(body).flatMap((value: unknown) => Array.isArray(value) ? value : []).find((value): value is string => typeof value === "string");
+    const message = body.detail || validationMessage || `Request failed (${response.status})`;
     throw new Error(message);
   }
   return body as T;

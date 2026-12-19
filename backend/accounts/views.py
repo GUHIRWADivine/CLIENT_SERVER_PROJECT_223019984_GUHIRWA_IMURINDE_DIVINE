@@ -17,8 +17,16 @@ class SyncAuthView(APIView):
             defaults={"email": request.user.email,
                       "role": data.validated_data.get("role", User.Role.RENTER)},
         )
-        if not created and user.email != request.user.email:
-            user.email = request.user.email
-            user.save(update_fields=["email"])
+        if not created:
+            update_fields = []
+            if user.email != request.user.email:
+                user.email = request.user.email
+                update_fields.append("email")
+            role = data.validated_data.get("role")
+            if role and user.role != role:
+                user.role = role
+                update_fields.append("role")
+            if update_fields:
+                user.save(update_fields=update_fields)
         return Response({"id": str(user.id), "email": user.email, "role": user.role},
                         status=status.HTTP_200_OK)
