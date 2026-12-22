@@ -1,16 +1,25 @@
-from django.db import transaction, IntegrityError
-from django.db.models import Sum, F, ExpressionWrapper, DurationField, DecimalField
-from django.db.models.functions import ExtractDay
+from django.db import transaction
 from django.shortcuts import get_object_or_404
-from rest_framework import viewsets, permissions, status
-from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework import serializers, viewsets, permissions
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from equipment.models import Equipment
-from accounts.models import User
 from .models import Rental
 from .serializers import RentalSerializer
+
+
+class AvailabilityQuerySerializer(serializers.Serializer):
+    start = serializers.DateField()
+    end = serializers.DateField()
+
+    def validate(self, attrs):
+        if attrs["end"] < attrs["start"]:
+            raise serializers.ValidationError(
+                {"end": "End date must be on or after start date."}
+            )
+        return attrs
+
 
 class RentalViewSet(viewsets.ModelViewSet):
     serializer_class = RentalSerializer
@@ -26,6 +35,19 @@ class RentalViewSet(viewsets.ModelViewSet):
             return qs.filter(equipment__owner=self.request.user)
         return qs.filter(renter=self.request.user)
 
+    def create(self, request, *args, **kwargs):
+        equipment_id = request.data.get("equipment")
+        if isinstance(equipment_id, int) and not isinstance(equipment_id, bool):
+            valid_id = equipment_id
+        elif isinstance(equipment_id, str) and equipment_id.isdecimal():
+            valid_id = int(equipment_id)
+        else:
+            valid_id = None
+
+        if valid_id is not None and not Equipment.objects.filter(pk=valid_id).exists():
+            raise NotFound("Equipment not found.")
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         if self.request.user.role != "renter":
             raise PermissionDenied("Only renters can create bookings.")
@@ -35,21 +57,20 @@ class RentalViewSet(viewsets.ModelViewSet):
         end = serializer.validated_data["end_date"]
         if end <= start:
             raise ValidationError({"end_date": "End date must be after start date."})
-        try:
-            with transaction.atomic():
-                # Serializes booking attempts for the same equipment.
-                Equipment.objects.select_for_update().get(pk=equipment.pk)
-                conflict = Rental.objects.filter(
-                    equipment=equipment,
-                    status__in=[Rental.Status.PENDING, Rental.Status.CONFIRMED],
-                    start_date__lte=end,
-                    end_date__gte=start,
-                ).exists()
-                if conflict:
-                    raise ValidationError({"detail": "These dates are already booked. Please choose different dates."})
-                serializer.save(equipment=equipment, renter=self.request.user)
-        except IntegrityError:
-            raise ValidationError({"detail": "These dates are already booked. Please choose different dates."})
+        with transaction.atomic():
+            # PostgreSQL locks this equipment row to serialize bookings for it.
+            Equipment.objects.select_for_update().get(pk=equipment.pk)
+            conflict = Rental.objects.filter(
+                equipment=equipment,
+                status__in=[Rental.Status.PENDING, Rental.Status.CONFIRMED],
+                start_date__lte=end,
+                end_date__gte=start,
+            ).exists()
+            if conflict:
+                raise ValidationError(
+                    {"detail": "These dates are already booked. Please choose different dates."}
+                )
+            serializer.save(equipment=equipment, renter=self.request.user)
 
     def perform_update(self, serializer):
         rental = self.get_object()
@@ -75,15 +96,18 @@ class RentalViewSet(viewsets.ModelViewSet):
 
 class AvailabilityView(APIView):
     permission_classes = [permissions.IsAuthenticated]
+
     def get(self, request, equipment_id):
         equipment = get_object_or_404(Equipment, pk=equipment_id)
-        start = request.query_params.get("start")
-        end = request.query_params.get("end")
-        if not start or not end or end < start:
-            return Response({"detail": "Provide valid start and end dates."}, status=400)
+        query = AvailabilityQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        start = query.validated_data["start"]
+        end = query.validated_data["end"]
         bookings = Rental.objects.filter(
-            equipment=equipment, status__in=["pending", "confirmed"],
-            start_date__lte=end, end_date__gte=start
+            equipment=equipment,
+            status__in=[Rental.Status.PENDING, Rental.Status.CONFIRMED],
+            start_date__lte=end,
+            end_date__gte=start,
         ).values("start_date", "end_date")
         return Response({"equipment": equipment.id, "booked_ranges": list(bookings)})
 

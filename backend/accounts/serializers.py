@@ -1,5 +1,11 @@
 from rest_framework import serializers
-from .models import User
 
 class SyncSerializer(serializers.Serializer):
-    role = serializers.ChoiceField(choices=[User.Role.OWNER, User.Role.RENTER], required=False)
+    owner_application = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if "role" in self.initial_data:
+            raise serializers.ValidationError(
+                {"role": "Role assignment is not permitted during authentication sync."}
+            )
+        return attrs

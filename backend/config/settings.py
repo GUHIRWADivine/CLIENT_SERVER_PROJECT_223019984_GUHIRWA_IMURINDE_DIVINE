@@ -1,13 +1,46 @@
 import os
+import secrets
 from pathlib import Path
+
 import dj_database_url
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-SECRET_KEY = os.getenv("SECRET_KEY", "unsafe-development-key")
 DEBUG = os.getenv("DEBUG", "False").lower() == "true"
+
+
+def get_configured_secret_key(value, debug):
+    secret_key = (value or "").strip()
+    if not secret_key:
+        if debug:
+            return secrets.token_urlsafe(50)
+        raise ImproperlyConfigured(
+            "SECRET_KEY must be configured when DEBUG is False."
+        )
+
+    development_markers = (
+        "django-insecure-",
+        "change-me",
+        "replace-me",
+        "placeholder",
+        "development-only",
+        "your-secret",
+    )
+    if not debug and (
+        len(secret_key) < 50
+        or any(marker in secret_key.lower() for marker in development_markers)
+    ):
+        raise ImproperlyConfigured(
+            "Production SECRET_KEY must be a non-placeholder value "
+            "of at least 50 characters."
+        )
+    return secret_key
+
+
+SECRET_KEY = get_configured_secret_key(os.getenv("SECRET_KEY"), DEBUG)
 ALLOWED_HOSTS = [x.strip() for x in os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",") if x.strip()]
 RENDER_EXTERNAL_HOSTNAME = os.getenv("RENDER_EXTERNAL_HOSTNAME")
 if RENDER_EXTERNAL_HOSTNAME:
@@ -43,6 +76,9 @@ DATABASES = {"default": dj_database_url.config(
     default=os.getenv("DATABASE_URL", f"sqlite:///{BASE_DIR / 'db.sqlite3'}"),
     conn_max_age=600,
 )}
+if DATABASES["default"]["ENGINE"] == "django.db.backends.postgresql":
+    db_schema = os.getenv("DB_SCHEMA", "public")
+    DATABASES["default"].setdefault("OPTIONS", {})["options"] = f"-c search_path={db_schema}"
 AUTH_USER_MODEL = "accounts.User"
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "Africa/Kigali"
